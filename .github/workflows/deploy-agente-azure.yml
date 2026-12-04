@@ -1,11 +1,18 @@
-# Aula 6 — deploy do agente no Azure Web Apps: ALTERNATIVA ao deploy no AWS Academy (deploy-agente-aws.yml),
-# para quem prefere o Azure. Só roda manualmente, para não competir com o deploy da AWS a cada push.
+# Capstone (Aula 6) — esteira de deploy do agente: gate → STAGING → PRODUÇÃO (Azure Web Apps).
 #
-# Configuração: roteiros/setup-azure.md (atenção às regras do Azure for Students da parceria: regiões por
-# aluno, cota). Precisa da variável AZURE_WEBAPP_NAME e do secret AZURE_WEBAPP_PUBLISH_PROFILE.
+#   1. gate      lint + testes unitários + golden dataset (promptfoo + Ollama) + agent gate por categoria
+#   2. staging   sobe o pacote com gitops/staging/agents.yaml no runner e roda o smoke test (ambiente simulado)
+#   3. producao  publica o pacote com gitops/prod/agents.yaml no Azure Web Apps e roda o smoke test na URL pública
+#
+# Dispara no merge na main (mudança no agente ou no GitOps) ou manualmente.
+# Configuração: roteiros/setup-azure.md — variável AZURE_WEBAPP_NAME e secret AZURE_WEBAPP_PUBLISH_PROFILE.
+# Sem a variável, o job de produção é pulado (a esteira até staging continua rodando).
 name: "Aula 6 · Deploy do agente (Azure Web Apps)"
 
 on:
+  push:
+    branches: [main]
+    paths: ["agente/**", "gitops/staging/**", "gitops/prod/**", ".github/workflows/deploy-agente-azure.yml"]
   workflow_dispatch:
 
 concurrency: agente-producao
@@ -18,25 +25,65 @@ jobs:
       com_juiz: ${{ vars.AGENT_GATE_JUIZ == 'true' }}
     secrets: inherit
 
-  deploy:
+  staging:
+    name: "Staging (simulado no runner)"
     needs: gate
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      LLM_PROVEDOR: simulado
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12", cache: pip }
+      - name: Pacote de staging (agente + config GitOps de staging)
+        run: |
+          mkdir pacote
+          cp -r agente/*.py agente/requirements.txt agente/prompts agente/politicas agente/front pacote/
+          cp gitops/staging/agents.yaml pacote/agents.yaml
+          pip install -r pacote/requirements.txt
+      - name: Subir o agente
+        working-directory: pacote
+        run: (gunicorn app:app -k uvicorn.workers.UvicornWorker --bind 127.0.0.1:8000 > ../staging.log 2>&1 &)
+      - name: Smoke test de staging
+        run: |
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:8000/ && break; sleep 1; done
+          curl -sf http://127.0.0.1:8000/ | grep -q '"prompt_versao":"v12"'
+          curl -sf http://127.0.0.1:8000/ui | grep -q './chamado'
+          RESPOSTA=$(curl -sf -X POST http://127.0.0.1:8000/chamado -H 'content-type: application/json' \
+            -d '{"texto": "Meu pedido está atrasado há 6 dias úteis"}')
+          echo "$RESPOSTA"
+          echo "$RESPOSTA" | grep -q '"categoria":"entrega"'
+          echo "### ✅ Staging ok (prompt v12, config gitops/staging)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"; echo "$RESPOSTA" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: "Produção (Azure Web Apps)"
+    needs: staging
+    if: ${{ vars.AZURE_WEBAPP_NAME != '' }}
     runs-on: ubuntu-latest
     environment:
       name: producao
-      url: https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net
+      url: https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net/ui
     steps:
       - uses: actions/checkout@v7
-      - name: Pacote do agente (só o que roda em produção)
+      - name: Pacote do agente (só o que roda em produção + config GitOps de produção)
         run: |
           mkdir pacote
-          cp -r agente/*.py agente/requirements.txt agente/prompts agente/politicas pacote/
+          cp -r agente/*.py agente/requirements.txt agente/prompts agente/politicas agente/front pacote/
+          cp gitops/prod/agents.yaml pacote/agents.yaml
       - uses: azure/webapps-deploy@v3
         with:
           app-name: ${{ vars.AZURE_WEBAPP_NAME }}
           publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
           package: pacote
-      - name: Smoke test
+      - name: Smoke test em produção
         run: |
           URL="https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net"
           for i in $(seq 1 20); do curl -sf "$URL/" && break; sleep 15; done
-          echo "### 🚀 Agente no ar: $URL" >> "$GITHUB_STEP_SUMMARY"
+          curl -sf "$URL/" | grep -q '"status":"ok"'
+          RESPOSTA=$(curl -sf -X POST "$URL/chamado" -H 'content-type: application/json' \
+            -d '{"texto": "Meu pedido está atrasado há 6 dias úteis"}')
+          echo "$RESPOSTA"
+          echo "### 🚀 Agente no ar: $URL/ui" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"; echo "$RESPOSTA" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"

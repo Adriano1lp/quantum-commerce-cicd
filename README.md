@@ -1,3 +1,19 @@
+# Quantum Commerce — esteira CI/CD do agente de atendimento (capstone)
+
+Entrega do capítulo **Deploy and CI/CD** do Projeto Integrador Cross (MBA AI Engineering · FIAP).
+Documento da entrega: **[docs/ENTREGA.md](docs/ENTREGA.md)** · prompts do plano de testes:
+[docs/prompts-plano-de-testes.md](docs/prompts-plano-de-testes.md).
+
+| O quê | Onde |
+|---|---|
+| Esteira (PR → lint/unitários → eval → agent gate → staging → produção) | `.github/workflows/agent-gate.yml`, `deploy-agente-azure.yml` |
+| Golden dataset, pisos e gate | `agente/golden/chamados.csv`, `agente/limites.yaml`, `agente/agent_gate.py` |
+| Demonstração do gate reprovando | `scripts/demonstrar_regressao.sh` |
+| GitOps por ambiente | `gitops/staging/agents.yaml`, `gitops/prod/agents.yaml` |
+| Front | rota `/ui` do agente (`agente/front/index.html`) |
+
+---
+
 # AIE · DevOps para IA — repositório dos laboratórios
 
 Código-base dos laboratórios da disciplina **Deploy and CI/CD** do MBA AI Engineering (FIAP).

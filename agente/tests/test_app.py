@@ -15,3 +15,9 @@ def test_chamado(monkeypatch):
     resposta = TestClient(app.app).post("/chamado", json={"texto": "meu pedido está atrasado"})
     assert resposta.status_code == 200
     assert resposta.json()["categoria"] == "entrega"
+
+
+def test_front_chama_a_api_do_agente():
+    resposta = TestClient(app.app).get("/ui")
+    assert resposta.status_code == 200
+    assert "./chamado" in resposta.text

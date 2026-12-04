@@ -1,0 +1,29 @@
+# Estado DESEJADO do multiagente em PRODUÇÃO. Mudar este arquivo = mudar produção:
+# exige PR aprovado pelo CODEOWNER, agent gate verde e o canary saudável (docs/ENTREGA.md, seção 4).
+# A esteira copia este arquivo para o pacote publicado no Azure Web Apps.
+ambiente: producao
+prompt_versao: v11            # versão ESTÁVEL; a v12 está em staging/canary
+modelo:
+  provedor: openai
+  implantacao: gpt-4.1-mini
+rag_indice: politicas-2026-09
+
+subagentes:
+  roteador:
+    prompt: prompts/roteador.txt@v11
+    temperature: 0.0
+    top_p: 1.0
+    max_tokens: 30
+  especialistas:
+    entrega:                 { prompt: prompts/especialista.txt@v11, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+    divergente_defeito:      { prompt: prompts/especialista.txt@v11, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+    fraude_vendedor:         { prompt: prompts/especialista.txt@v11, temperature: 0.0, top_p: 1.0, max_tokens: 160 }
+    falsificado:             { prompt: prompts/especialista.txt@v11, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+    artigo_proibido:         { prompt: prompts/especialista.txt@v11, temperature: 0.0, top_p: 1.0, max_tokens: 160 }
+    devolucao_ressarcimento: { prompt: prompts/especialista.txt@v11, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+
+feature_flags:
+  multiagente_ativado: true
+  juiz_fidelidade_ativo: false     # em produção o juiz roda só no gate, não em cada chamado
+  resposta_automatica_email: true
+  canary_percentual: 10            # fatia de tráfego da versão candidata durante o rollout

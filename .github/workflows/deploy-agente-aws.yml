@@ -9,10 +9,9 @@
 #   variáveis AGENTE_LLM_BASE_URL e AGENTE_LLM_MODELO, secret AGENTE_LLM_API_KEY  (para "openai")
 name: "Aula 6 · Deploy do agente (AWS Lambda)"
 
+# AWS Academy indisponível para a turma: o deploy oficial do capstone é o Azure (deploy-agente-azure.yml).
+# Mantido só para execução manual.
 on:
-  push:
-    branches: [main]
-    paths: ["agente/**"]
   workflow_dispatch:
 
 concurrency: agente-producao-aws

@@ -13,7 +13,17 @@ from pathlib import Path
 
 import yaml
 
-OVERLAYS = Path(__file__).parent.parent / "overlays"
+GITOPS = Path(__file__).parent.parent
+OVERLAYS = GITOPS / "overlays"
+AMBIENTES_AGENTES = ["staging", "prod"]  # gitops/<ambiente>/agents.yaml
+CATEGORIAS = {
+    "entrega",
+    "divergente_defeito",
+    "fraude_vendedor",
+    "falsificado",
+    "artigo_proibido",
+    "devolucao_ressarcimento",
+}
 OBRIGATORIOS = ["MODELO", "PROMPT_VERSAO", "RAG_INDICE"]
 # sufixo do nome, não substring: MAX_TOKENS é configuração, OPENAI_API_KEY é segredo
 SEGREDO = re.compile(r"(^|_)(KEY|TOKEN|SECRET|SENHA|PASSWORD)$")
@@ -43,10 +53,36 @@ def verificar(ambiente: str, docs: list[dict]) -> list[str]:
     return [f"[{ambiente}] {e}" for e in erros]
 
 
+def verificar_agentes(ambiente: str, config: dict) -> list[str]:
+    """Regras do agents.yaml: versão explícita, um especialista por categoria, decodificação válida."""
+    erros = []
+    versao = str(config.get("prompt_versao", ""))
+    if not versao or versao.lower() in {"latest", "ultimo", "último"}:
+        erros.append(f"prompt_versao precisa de versão explícita (está '{versao}')")
+    subagentes = config.get("subagentes", {})
+    especialistas = subagentes.get("especialistas", {})
+    if set(especialistas) != CATEGORIAS:
+        erros.append(f"especialistas precisam cobrir exatamente as categorias: {sorted(CATEGORIAS)}")
+    for nome, sub in {"roteador": subagentes.get("roteador", {}), **especialistas}.items():
+        if not sub.get("prompt", "").rsplit("@", 1)[-1].startswith("v"):
+            erros.append(f"{nome}: prompt sem versão (use arquivo.txt@vN)")
+        if not 0 <= sub.get("temperature", -1) <= 1 or not 0 < sub.get("top_p", 0) <= 1:
+            erros.append(f"{nome}: temperature deve estar em [0, 1] e top_p em (0, 1]")
+    if "multiagente_ativado" not in config.get("feature_flags", {}):
+        erros.append("feature_flags.multiagente_ativado é obrigatória")
+    for chave in config.get("modelo", {}):
+        if SEGREDO.search(chave.upper()):
+            erros.append(f"'{chave}' parece segredo em texto claro — use um Secret externo")
+    return [f"[{ambiente}/agents.yaml] {e}" for e in erros]
+
+
 def main() -> None:
     erros = []
     for overlay in sorted(p for p in OVERLAYS.iterdir() if p.is_dir()):
         erros += verificar(overlay.name, renderizar(overlay))
+    for ambiente in AMBIENTES_AGENTES:
+        config = yaml.safe_load((GITOPS / ambiente / "agents.yaml").read_text(encoding="utf-8"))
+        erros += verificar_agentes(ambiente, config)
     if erros:
         print("❌ Políticas violadas:")
         print("\n".join(f"   - {e}" for e in erros))

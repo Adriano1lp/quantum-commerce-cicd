@@ -1,0 +1,29 @@
+# Estado DESEJADO do multiagente em STAGING. Mudar este arquivo = mudar staging (via PR).
+# A esteira copia este arquivo para o pacote do agente no job de staging; o agente lê
+# prompt_versao, modelo e decodificação daqui (agente/atendimento.py → config_agentes()).
+ambiente: staging
+prompt_versao: v12            # versão CANDIDATA — só vai para prod depois do agent gate + canary
+modelo:
+  provedor: openai            # API compatível OpenAI (Azure OpenAI / Foundry em produção, Ollama no CI)
+  implantacao: gpt-4.1-mini   # nome da IMPLANTAÇÃO no Foundry, não "latest"
+rag_indice: politicas-2026-12
+
+subagentes:
+  roteador:
+    prompt: prompts/roteador.txt@v12
+    temperature: 0.0          # classificação: determinística
+    top_p: 1.0
+    max_tokens: 30
+  especialistas:
+    entrega:                 { prompt: prompts/especialista.txt@v12, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+    divergente_defeito:      { prompt: prompts/especialista.txt@v12, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+    fraude_vendedor:         { prompt: prompts/especialista.txt@v12, temperature: 0.0, top_p: 1.0, max_tokens: 160 }
+    falsificado:             { prompt: prompts/especialista.txt@v12, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+    artigo_proibido:         { prompt: prompts/especialista.txt@v12, temperature: 0.0, top_p: 1.0, max_tokens: 160 }
+    devolucao_ressarcimento: { prompt: prompts/especialista.txt@v12, temperature: 0.2, top_p: 0.9, max_tokens: 160 }
+
+feature_flags:
+  multiagente_ativado: true        # false = só roteador + resposta padrão de encaminhamento humano
+  juiz_fidelidade_ativo: true      # LLM-as-judge roda no gate de staging
+  resposta_automatica_email: true  # workflow de e-mail responde sem humano no caminho feliz
+  canary_percentual: 100           # staging recebe todo o tráfego de teste

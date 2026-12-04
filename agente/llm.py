@@ -28,17 +28,17 @@ MODELO = os.environ.get("LLM_MODELO", _PADRAO.get(PROVEDOR, ""))
 _cliente = None
 
 
-def completar(prompt: str, temperatura: float = 0.0, max_tokens: int = 400) -> str:
+def completar(prompt: str, temperatura: float = 0.0, max_tokens: int = 400, top_p: float = 1.0) -> str:
     if PROVEDOR == "simulado":
         return _simulado(prompt)
     if PROVEDOR == "bedrock":
-        return _bedrock(prompt, temperatura, max_tokens)
+        return _bedrock(prompt, temperatura, max_tokens, top_p)
     if PROVEDOR == "openai":
-        return _openai(prompt, temperatura, max_tokens)
+        return _openai(prompt, temperatura, max_tokens, top_p)
     raise ValueError(f"LLM_PROVEDOR desconhecido: {PROVEDOR}")
 
 
-def _openai(prompt: str, temperatura: float, max_tokens: int) -> str:
+def _openai(prompt: str, temperatura: float, max_tokens: int, top_p: float) -> str:
     global _cliente
     if _cliente is None:
         from openai import OpenAI
@@ -51,13 +51,14 @@ def _openai(prompt: str, temperatura: float, max_tokens: int) -> str:
         model=MODELO,
         messages=[{"role": "user", "content": prompt}],
         temperature=temperatura,
+        top_p=top_p,
         max_tokens=max_tokens,
         seed=int(os.environ.get("LLM_SEED", "42")),  # reduz o ruído entre execuções do gate
     )
     return resposta.choices[0].message.content or ""
 
 
-def _bedrock(prompt: str, temperatura: float, max_tokens: int) -> str:
+def _bedrock(prompt: str, temperatura: float, max_tokens: int, top_p: float) -> str:
     global _cliente
     if _cliente is None:
         import boto3
@@ -66,7 +67,7 @@ def _bedrock(prompt: str, temperatura: float, max_tokens: int) -> str:
     resposta = _cliente.converse(
         modelId=MODELO,
         messages=[{"role": "user", "content": [{"text": prompt}]}],
-        inferenceConfig={"temperature": temperatura, "maxTokens": max_tokens},
+        inferenceConfig={"temperature": temperatura, "maxTokens": max_tokens, "topP": top_p},
     )
     return resposta["output"]["message"]["content"][0]["text"]
 

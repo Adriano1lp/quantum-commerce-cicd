@@ -15,6 +15,8 @@ import unicodedata
 from functools import cache
 from pathlib import Path
 
+import yaml
+
 import llm
 
 PASTA = Path(__file__).parent
@@ -26,8 +28,32 @@ CATEGORIAS = [
     "artigo_proibido",
     "devolucao_ressarcimento",
 ]
-# Versão do prompt ativa — no GitOps (Aula 3) ela vem do inference-config
-PROMPT_VERSAO = os.environ.get("PROMPT_VERSAO", "arquivo")
+
+
+@cache
+def config_agentes() -> dict:
+    """Estado desejado do GitOps (gitops/<ambiente>/agents.yaml), copiado para o pacote no deploy.
+
+    Sem o arquivo (testes, CI do gate) valem os padrões abaixo.
+    """
+    arquivo = PASTA / "agents.yaml"
+    return yaml.safe_load(arquivo.read_text(encoding="utf-8")) if arquivo.exists() else {}
+
+
+def decodificacao(subagente: str) -> dict:
+    """temperature/top_p/max_tokens do sub-agente ("roteador" ou uma categoria)."""
+    subagentes = config_agentes().get("subagentes", {})
+    if subagente == "roteador":
+        return subagentes.get("roteador", {})
+    return subagentes.get("especialistas", {}).get(subagente, {})
+
+
+def flag(nome: str, padrao: bool = True) -> bool:
+    return config_agentes().get("feature_flags", {}).get(nome, padrao)
+
+
+# Versão do prompt ativa — vem do agents.yaml do ambiente (GitOps) ou da variável de ambiente
+PROMPT_VERSAO = os.environ.get("PROMPT_VERSAO") or config_agentes().get("prompt_versao", "arquivo")
 _STOPWORDS = set(
     "a o e de da do das dos em no na nos nas um uma para por com que se eu me meu minha ja ou".split()
 )
@@ -78,7 +104,13 @@ def preencher(template: str, **variaveis: str) -> str:
 
 
 def classificar(chamado: str) -> str:
-    saida = llm.completar(preencher(prompt("roteador"), chamado=chamado), max_tokens=30)
+    d = decodificacao("roteador")
+    saida = llm.completar(
+        preencher(prompt("roteador"), chamado=chamado),
+        temperatura=d.get("temperature", 0.0),
+        max_tokens=d.get("max_tokens", 30),
+        top_p=d.get("top_p", 1.0),
+    )
     achado = re.search(r'"categoria"\s*:\s*"([a-z_]+)"', saida)
     categoria = achado.group(1) if achado else ""
     return categoria if categoria in CATEGORIAS else "indefinida"
@@ -87,16 +119,23 @@ def classificar(chamado: str) -> str:
 def atender(chamado: str) -> dict:
     categoria = classificar(chamado)
     trecho = recuperar(chamado, categoria)
-    resposta = llm.completar(
-        preencher(
-            prompt("especialista"),
-            categoria=categoria,
-            documento=trecho["documento"],
-            contexto=trecho["texto"],
-            chamado=chamado,
-        ),
-        max_tokens=160,
-    )
+    if not flag("multiagente_ativado"):
+        # feature flag desligada: só o roteador roda e o chamado vai para um humano
+        resposta = "Vou encaminhar seu chamado para um atendente humano."
+    else:
+        d = decodificacao(categoria)
+        resposta = llm.completar(
+            preencher(
+                prompt("especialista"),
+                categoria=categoria,
+                documento=trecho["documento"],
+                contexto=trecho["texto"],
+                chamado=chamado,
+            ),
+            temperatura=d.get("temperature", 0.0),
+            max_tokens=d.get("max_tokens", 160),
+            top_p=d.get("top_p", 1.0),
+        )
     return {
         "categoria": categoria,
         "documento": trecho["documento"],
